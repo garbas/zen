@@ -131,7 +131,7 @@ func runInboxForRepo(repo string, authors []string, currentUser string, ignoreDr
 
 		g, gctx := errgroup.WithContext(ctx)
 		g.Go(func() error {
-			reviews, reviewsErr = ghpkg.GetReviewRequests(gctx, fullRepo, ignoreDrafts)
+			reviews, reviewsErr = ghpkg.GetReviewRequests(gctx, fullRepo, ghpkg.ReviewFilterFor(cfg, ignoreDrafts))
 			return nil
 		})
 		g.Go(func() error {
