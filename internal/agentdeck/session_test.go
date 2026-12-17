@@ -298,3 +298,32 @@ func TestForgetReportsFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionStatus(t *testing.T) {
+	tests := []struct {
+		name       string
+		reply      string
+		wantStatus string
+		wantFound  bool
+	}{
+		{name: "live", reply: live, wantStatus: "waiting", wantFound: true},
+		{name: "exited", reply: dead, wantStatus: "error", wantFound: true},
+		{name: "gone", reply: vanished, wantFound: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeRun{t: t, replies: []string{tt.reply}}
+			f.install()
+			status, found, err := SessionStatus("old-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status != tt.wantStatus || found != tt.wantFound {
+				t.Errorf("SessionStatus = (%q, %v), want (%q, %v)", status, found, tt.wantStatus, tt.wantFound)
+			}
+			if want := [][]string{{"session", "show", "-json", "old-1"}}; !reflect.DeepEqual(f.calls, want) {
+				t.Errorf("calls = %v, want %v", f.calls, want)
+			}
+		})
+	}
+}

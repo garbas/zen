@@ -3,6 +3,7 @@ package cmd
 import (
 	"io"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/mgreau/zen/internal/review"
@@ -74,6 +75,22 @@ func TestConfirmResetWorktree_bothResetKindsDecline(t *testing.T) {
 	for _, kind := range []review.ResetKind{review.ResetDiverged, review.ResetBehind} {
 		if confirmResetWorktree(review.ResetRequest{PRNumber: 20, Kind: kind, UniqueCommits: 1}) {
 			t.Fatalf("piped stdin confirmed a %s reset", kind)
+		}
+	}
+}
+
+func TestParseChoiceFlags(t *testing.T) {
+	got, err := parseChoiceFlags([]string{"kind=code", "level=deep", "note=a=b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"kind": "code", "level": "deep", "note": "a=b"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseChoiceFlags = %v, want %v", got, want)
+	}
+	for _, bad := range []string{"kind", "=code"} {
+		if _, err := parseChoiceFlags([]string{bad}); err == nil {
+			t.Errorf("parseChoiceFlags(%q) accepted a flag without name=value", bad)
 		}
 	}
 }

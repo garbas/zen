@@ -388,6 +388,7 @@ func watchDaemon() error {
 
 		case <-cleanupTicker.C:
 			reconciler.ScanMergedPRs(ctx, cfg, cleanupQueue, cfg.Watch.CleanupAfterMergeDuration())
+			reconciler.ScanReviewSessions(ctx, cfg, cleanupQueue, cfg.Watch.CleanupAfterMergeDuration())
 			if slackEnabled {
 				if err := slackRec.PruneDone(ctx); err != nil {
 					fmt.Printf("[%s] Slack prune error: %v\n", time.Now().Format(time.RFC3339), err)

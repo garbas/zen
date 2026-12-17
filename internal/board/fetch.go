@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mgreau/zen/internal/agentdeck"
 	"github.com/mgreau/zen/internal/config"
 	"github.com/mgreau/zen/internal/github"
+	"github.com/mgreau/zen/internal/review"
 	"github.com/mgreau/zen/internal/ui"
 	"golang.org/x/sync/errgroup"
 )
@@ -59,6 +61,10 @@ type ReviewRow struct {
 	Age     string
 	ageSecs int
 	tier    int
+	// Session is the agent-deck status of the session review_command
+	// started for this PR ("running", "waiting", "gone", ...), or "" when
+	// none is stored.
+	Session string
 }
 
 // ageOf formats how long ago an RFC3339 timestamp was, using the same
@@ -186,6 +192,9 @@ func FetchReviewRequests(ctx context.Context, cfg *config.Config) ([]ReviewRow, 
 	}
 
 	assignReviewTiers(ctx, cfg, all)
+	if cfg.ReviewCommand != "" {
+		attachSessionStatus(ctx, cfg, all, review.LoadSessions, agentdeck.SessionStatus)
+	}
 
 	sort.Slice(all, func(i, j int) bool {
 		if all[i].tier != all[j].tier {
@@ -237,6 +246,48 @@ func assignReviewTiers(ctx context.Context, cfg *config.Config, rows []ReviewRow
 			}
 			if touchesWatchPaths(files, cfg.WatchPaths) {
 				rows[i].tier = reviewTierWatchPath
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
+}
+
+// maxConcurrentSessionChecks caps concurrent `agent-deck session show`
+// calls for stored review sessions.
+const maxConcurrentSessionChecks = 6
+
+// Session labels for a stored session agent-deck cannot report on.
+const (
+	sessionGone    = "gone"    // agent-deck no longer knows the session
+	sessionUnknown = "unknown" // agent-deck failed to answer
+)
+
+// attachSessionStatus sets Session on every row whose PR has a session
+// stored by review_command, from agent-deck's live status. A store that
+// cannot be read leaves every row blank; a failed lookup marks only its row.
+func attachSessionStatus(ctx context.Context, cfg *config.Config, rows []ReviewRow,
+	load func() (map[string]review.Session, error), status func(id string) (string, bool, error)) {
+	sessions, err := load()
+	if err != nil || len(sessions) == 0 {
+		return
+	}
+	g, _ := errgroup.WithContext(ctx)
+	g.SetLimit(maxConcurrentSessionChecks)
+	for i := range rows {
+		s, ok := sessions[review.Key(cfg.RepoFullName(rows[i].Repo), rows[i].Number)]
+		if !ok || s.SessionID == "" {
+			continue
+		}
+		g.Go(func() error {
+			st, found, err := status(s.SessionID)
+			switch {
+			case err != nil:
+				rows[i].Session = sessionUnknown
+			case !found:
+				rows[i].Session = sessionGone
+			default:
+				rows[i].Session = st
 			}
 			return nil
 		})

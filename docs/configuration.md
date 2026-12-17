@@ -258,6 +258,55 @@ A stack stages its plugins in `./.agent-stacks/` in the current directory by def
 
 Build it with `nix build` and point zen at `result/bin/zen-review` (or a path under `/nix/store`).
 
+## Review command
+
+`review_command` hands PR reviews to an external launcher instead of zen's own worktree and terminal tab: an agent-deck or agent-stacks wrapper that creates its own worktree, picks a review skill and starts the session. When it is set, `zen review <N>` and the board's `v`/`V` keys run it; when it is unset, nothing changes.
+
+```yaml
+review_command: >-
+  my-review-launcher
+  --repo {full_name} --number {number} --url {url}
+  --kind {kind} --level {level} --session {session_id}
+
+# Optional. Ordered: the board's picker asks one step per entry, in this order.
+review_choices:
+  kind:  { values: [code, spec, security, docs], default: code }
+  level: { values: [quick, standard, deep], default: standard }
+```
+
+The value is a shell command template, run with `sh -c`. Placeholders:
+
+| Placeholder | Value |
+| ----------- | ----- |
+| `{full_name}` | `owner/repo` |
+| `{number}` | PR number |
+| `{url}` | `https://github.com/owner/repo/pull/N` |
+| `{session_id}` | Session id stored for this PR by an earlier run, or empty |
+| `{<choice>}` | The value picked for each `review_choices` entry |
+
+Zen shell-quotes every value it substitutes, so write placeholders bare, not inside quotes. A `{name}` that is neither built in nor a choice is a config error, which catches typos; a command that needs literal `{word}` text belongs in a wrapper script.
+
+Each `review_choices` entry needs `values`; `default` falls back to the first value. `zen review` uses the defaults; pick others with `--choice name=value` (repeatable). On the board, `v` runs the command with every default and `V` opens a picker: one step per choice, arrow keys (or `h`/`l`, `tab`) move, Enter keeps the highlighted value (the default when you arrive) and moves on, Esc cancels.
+
+The command must print, as the last line of its stdout, a JSON object naming the session it started or reused:
+
+```json
+{"session_id": "a1b2c3"}
+```
+
+Zen stores the id per PR in `review_sessions.json` and passes it back as `{session_id}` on the next review of that PR, so the launcher can send a re-review to a live session instead of starting another. A non-zero exit, or a last line that is not that JSON, is shown as an error and stores nothing. The command may run for up to 5 minutes. With a session stored, the board's Needs Your Review table adds a SESSION column with the session's status from `agent-deck session show <id> -json` (`gone` when agent-deck no longer knows it).
+
+### Cleanup command
+
+`cleanup_command` is the other half: when set, the watch daemon runs it once a PR with a stored `review_command` session is closed, or merged at least `cleanup_after_merge` ago. Zen owns no worktree for such a PR, so this is where the launcher removes its worktree and archives the session.
+
+```yaml
+cleanup_command: >-
+  my-review-cleanup --repo {full_name} --number {number} --session {session_id}
+```
+
+It takes the same placeholders as `review_command`; each `review_choices` placeholder holds the value the last review of that PR used. It runs on every `cleanup_interval` scan. Success forgets the stored session; a non-zero exit keeps it, so a later scan tries again. Zen's own review worktrees are still cleaned as described in [Merged-review cleanup](#merged-review-cleanup).
+
 ## Terminal
 
 `terminal: iterm`, `terminal: ghostty`, `terminal: kitty`, `terminal: macos`,
@@ -385,6 +434,7 @@ All state lives in `~/.zen/state/` (or `$ZEN_HOME/state/`):
 | `sessions.json` | Cached agent session states (updated every 10s by daemon) |
 | `slack_seen.json` | Message keys already processed by the Slack task watcher |
 | `slack_origins.json` | Worktree path → originating Slack thread, for the completion DM |
+| `review_sessions.json` | `owner/repo#N` → session id and choices reported by `review_command` |
 
 ## Upgrading
 

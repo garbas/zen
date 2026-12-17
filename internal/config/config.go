@@ -47,6 +47,18 @@ type Config struct {
 	// (default) beside the clone, or "nested" inside it under _worktrees/.
 	// Per-repo overrides live on RepoConfig.
 	WorktreeLayout string `yaml:"worktree_layout"`
+
+	// ReviewCommand, when set, replaces zen's own worktree creation and
+	// terminal launch for `zen review` and the board's v/V keys. It is a
+	// shell command template; see ReviewPlaceholders and ReviewChoices.
+	ReviewCommand string `yaml:"review_command"`
+	// ReviewChoices are the options offered for review_command, in order.
+	// Each one is also a {name} placeholder in the template.
+	ReviewChoices ReviewChoices `yaml:"review_choices"`
+	// CleanupCommand, when set, runs once a PR that review_command started
+	// a session for is merged or closed. Same placeholders as
+	// review_command; choices are the ones that review used.
+	CleanupCommand string `yaml:"cleanup_command"`
 }
 
 // Worktree layout values for worktree_layout.
@@ -341,6 +353,16 @@ func finish(cfg *Config) (*Config, error) {
 		}
 	}
 
+	if err := cfg.ReviewChoices.validate(); err != nil {
+		return nil, err
+	}
+	if err := ValidateCommandTemplate("review_command", cfg.ReviewCommand, cfg.ReviewChoices.Names()); err != nil {
+		return nil, err
+	}
+	if err := ValidateCommandTemplate("cleanup_command", cfg.CleanupCommand, cfg.ReviewChoices.Names()); err != nil {
+		return nil, err
+	}
+
 	cfg.expandPaths()
 	return cfg, nil
 }
@@ -378,6 +400,9 @@ func (c *Config) effective() Config {
 	}
 	team := c.IncludeTeamRequests()
 	e.TeamRequests = &team
+	if len(e.ReviewChoices) == 0 {
+		e.ReviewChoices = nil
+	}
 
 	w := c.Watch
 	digest := ""
