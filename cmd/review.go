@@ -26,7 +26,10 @@ var reviewCmd = &cobra.Command{
 Usage:
   zen review <pr-number>           Create worktree + open iTerm tab
   zen review resume <pr-number>    Resume existing session in a terminal tab
-  zen review delete <pr-number>    Delete a PR review worktree`,
+  zen review delete <pr-number>    Delete a PR review worktree
+
+With review_command set in the config, zen review <pr-number> runs that
+command instead of creating a worktree (see docs/configuration.md).`,
 	DisableFlagParsing: false,
 	RunE:               runReview,
 }
@@ -50,12 +53,14 @@ var (
 	reviewNoITerm     bool
 	reviewModel       string
 	reviewDeleteForce bool
+	reviewChoices     []string
 )
 
 func init() {
 	reviewCmd.Flags().StringVar(&reviewRepo, "repo", "", "Repository short name from config (auto-detected if omitted)")
 	reviewCmd.Flags().BoolVar(&reviewNoITerm, "no-terminal", false, "Create worktree only, don't open terminal tab")
 	reviewCmd.Flags().StringVarP(&reviewModel, "model", "m", "", "Model to use (agent-specific, e.g. opus or gpt-5-codex)")
+	reviewCmd.Flags().StringArrayVar(&reviewChoices, "choice", nil, "Pick a review_choices value as name=value (repeatable; only with review_command)")
 	addAgentFlag(reviewCmd)
 	addStackFlag(reviewCmd)
 	addResumeFlags(reviewResumeCmd)
@@ -83,6 +88,13 @@ func runReview(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		reviewRepo = detected
+	}
+
+	if cfg.ReviewCommand != "" {
+		return runReviewCommand(ctx, reviewRepo, prNumber)
+	}
+	if len(reviewChoices) > 0 {
+		return fmt.Errorf("--choice needs review_command in %s", config.Path())
 	}
 
 	// Check if worktree already exists: refresh then resume the session.
@@ -172,6 +184,46 @@ func runReview(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Println()
 	return nil
+}
+
+// runReviewCommand hands the review to the configured review_command
+// instead of creating a worktree and opening a terminal: the command owns
+// both. The session id it reports is stored for the next run and cleanup.
+func runReviewCommand(ctx context.Context, repoShort string, prNumber int) error {
+	picked, err := parseChoiceFlags(reviewChoices)
+	if err != nil {
+		return err
+	}
+	fullRepo := cfg.RepoFullName(repoShort)
+	if !jsonFlag {
+		ui.LogInfo(fmt.Sprintf("Running review_command for %s#%d...", fullRepo, prNumber))
+	}
+	s, out, err := review.RunReviewCommand(ctx, cfg, fullRepo, prNumber, picked, os.Stderr)
+	if out != "" && !jsonFlag {
+		fmt.Println(out)
+	}
+	if err != nil {
+		return err
+	}
+	if jsonFlag {
+		printJSON(s)
+		return nil
+	}
+	ui.LogSuccess(fmt.Sprintf("Review started for %s#%d (session %s)", fullRepo, prNumber, s.SessionID))
+	return nil
+}
+
+// parseChoiceFlags turns repeated --choice name=value flags into a map.
+func parseChoiceFlags(flags []string) (map[string]string, error) {
+	picked := make(map[string]string, len(flags))
+	for _, f := range flags {
+		name, value, ok := strings.Cut(f, "=")
+		if !ok || name == "" {
+			return nil, fmt.Errorf("invalid --choice %q: want name=value", f)
+		}
+		picked[name] = value
+	}
+	return picked, nil
 }
 
 func runReviewDelete(cmd *cobra.Command, args []string) error {

@@ -220,3 +220,14 @@ func Forget(workDir string) (bool, error) {
 	}
 	return removed, nil
 }
+
+// SessionStatus returns the status agent-deck reports for session id
+// (session show's .status, such as "running", "waiting", "idle" or
+// "error"). found is false when agent-deck no longer knows the session.
+func SessionStatus(id string) (status string, found bool, err error) {
+	r, found, err := show(id)
+	if err != nil || !found {
+		return "", found, err
+	}
+	return r.Status, true, nil
+}

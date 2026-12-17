@@ -27,6 +27,8 @@ var (
 	sectionActiveStyle   = lipgloss.NewStyle().Bold(true).Foreground(cyan)
 	sectionInactiveStyle = lipgloss.NewStyle().Bold(true).Foreground(grey)
 
+	pickerSelectedStyle = lipgloss.NewStyle().Bold(true).Foreground(cyan)
+
 	summaryBoxStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cyan).Padding(0, 1)
 )
 
@@ -65,6 +67,9 @@ func (m Model) View() string {
 	}
 
 	switch {
+	case m.picker != nil:
+		b.WriteString(m.picker.view())
+		b.WriteString("\n")
 	case m.err != nil:
 		b.WriteString(errorStyle.Render("Error: " + m.err.Error()))
 		b.WriteString("\n")
@@ -76,9 +81,21 @@ func (m Model) View() string {
 		b.WriteString("\n")
 	}
 
-	b.WriteString(footerStyle.Render("↑/↓ move · tab switch table · enter/o open in browser · v review · s summary · r refresh · q quit"))
+	b.WriteString(footerStyle.Render(m.footer()))
 
 	return b.String()
+}
+
+// footer is the key help line. The picker has its own keys; V is listed
+// only when review_command makes it do something.
+func (m Model) footer() string {
+	if m.picker != nil {
+		return "←/→ choose · enter keep/next · esc cancel"
+	}
+	if m.cfg != nil && m.cfg.ReviewCommand != "" {
+		return "↑/↓ move · tab switch table · enter/o open in browser · v review · V review with choices · s summary · r refresh · q quit"
+	}
+	return "↑/↓ move · tab switch table · enter/o open in browser · v review · s summary · r refresh · q quit"
 }
 
 func (m Model) headerStatus() string {

@@ -34,6 +34,7 @@ const (
 	prColWidth           = 8
 	repoColWidth         = 12
 	authorColWidth       = 14
+	sessionColWidth      = 9
 	ageColWidth          = 5
 	colPad               = 2
 	minTitleWidth        = 12
@@ -75,6 +76,9 @@ type Model struct {
 	summaryLines   []string
 	summaryErr     error
 	summaryTitle   string
+
+	// picker is open while `V` asks for review_choices, nil otherwise.
+	picker *reviewPicker
 }
 
 // NewModel builds the initial board model for cfg. Data is fetched once
@@ -92,7 +96,7 @@ func NewModel(cfg *config.Config) Model {
 	myTable.SetStyles(styles)
 
 	reviewTable := table.New(
-		table.WithColumns(reviewColumns(defaultWidth)),
+		table.WithColumns(reviewColumns(defaultWidth, cfg.ReviewCommand != "")),
 		table.WithHeight(defaultTableHeight),
 	)
 	reviewTable.SetStyles(styles)
@@ -191,9 +195,9 @@ func openCmd(url string) tea.Cmd {
 	}
 }
 
-func launchReviewCmd(repo string, number int) tea.Cmd {
+func launchReviewCmd(cfg *config.Config, repo string, number int, choices map[string]string) tea.Cmd {
 	return func() tea.Msg {
-		if err := launchReview(repo, number); err != nil {
+		if err := launchReview(cfg, repo, number, choices); err != nil {
 			return actionResultMsg{err: err}
 		}
 		return actionResultMsg{msg: fmt.Sprintf("Opened review for #%d", number)}
@@ -249,6 +253,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		if m.picker != nil {
+			return m.updatePicker(msg)
+		}
 		switch msg.String() {
 		case "ctrl+c", "q":
 			m.quitting = true
@@ -275,9 +282,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.focus == FocusReview {
 				if row, ok := m.selectedReviewRow(); ok {
 					m.statusMsg = fmt.Sprintf("Opening review for #%d...", row.Number)
-					return m, launchReviewCmd(row.Repo, row.Number)
+					return m, launchReviewCmd(m.cfg, row.Repo, row.Number, nil)
 				}
 			}
+			return m, nil
+		case "V":
+			// The picker only exists for review_command; without it V is
+			// not bound, as before.
+			if m.cfg.ReviewCommand == "" || m.focus != FocusReview {
+				return m, nil
+			}
+			row, ok := m.selectedReviewRow()
+			if !ok {
+				return m, nil
+			}
+			if len(m.cfg.ReviewChoices) == 0 {
+				m.statusMsg = fmt.Sprintf("Opening review for #%d...", row.Number)
+				return m, launchReviewCmd(m.cfg, row.Repo, row.Number, nil)
+			}
+			m.statusMsg = ""
+			m.picker = newReviewPicker(row.Repo, row.Number, m.cfg.ReviewChoices)
 			return m, nil
 		case "s":
 			if m.summaryOpen {
@@ -305,6 +329,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reviewTable, cmd = m.reviewTable.Update(msg)
 	}
 	return m, cmd
+}
+
+// updatePicker routes a key press to the open review picker and launches
+// the review once every choice is answered.
+func (m Model) updatePicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.String() == "ctrl+c" {
+		m.quitting = true
+		return m, tea.Quit
+	}
+	p := m.picker
+	switch p.update(msg) {
+	case pickerCanceled:
+		m.picker = nil
+		m.statusMsg = "Review canceled"
+	case pickerDone:
+		m.picker = nil
+		m.statusMsg = fmt.Sprintf("Opening review for #%d...", p.number)
+		return m, launchReviewCmd(m.cfg, p.repo, p.number, p.picked)
+	}
+	return m, nil
 }
 
 func (m *Model) toggleFocus() {
@@ -385,7 +429,7 @@ func (m *Model) resize() {
 	m.myTable.SetHeight(myHeight)
 	m.reviewTable.SetHeight(reviewHeight)
 	m.myTable.SetColumns(myColumns(m.width, myRepoColWidth(m.myRows)))
-	m.reviewTable.SetColumns(reviewColumns(m.width))
+	m.reviewTable.SetColumns(reviewColumns(m.width, m.cfg.ReviewCommand != ""))
 	m.myTable.SetWidth(m.width)
 	m.reviewTable.SetWidth(m.width)
 
@@ -494,13 +538,18 @@ func myColumns(totalWidth, repoWidth int) []table.Column {
 	}
 }
 
-func reviewColumns(totalWidth int) []table.Column {
+// reviewColumns lays out Needs Your Review. withSession adds a SESSION
+// column for the status of the session review_command started.
+func reviewColumns(totalWidth int, withSession bool) []table.Column {
 	fixed := (statusColWidthReview + colPad) + (prColWidth + colPad) + (repoColWidth + colPad) + (authorColWidth + colPad) + (ageColWidth + colPad)
+	if withSession {
+		fixed += sessionColWidth + colPad
+	}
 	title := totalWidth - fixed
 	if title < minTitleWidth {
 		title = minTitleWidth
 	}
-	return []table.Column{
+	cols := []table.Column{
 		{Title: "STATUS", Width: statusColWidthReview},
 		{Title: "PR", Width: prColWidth},
 		{Title: "REPO", Width: repoColWidth},
@@ -508,6 +557,10 @@ func reviewColumns(totalWidth int) []table.Column {
 		{Title: "AUTHOR", Width: authorColWidth},
 		{Title: "AGE", Width: ageColWidth},
 	}
+	if withSession {
+		cols = append(cols, table.Column{Title: "SESSION", Width: sessionColWidth})
+	}
+	return cols
 }
 
 func (m *Model) refreshTableContent() {
@@ -524,6 +577,7 @@ func (m *Model) refreshTableContent() {
 	m.myTable.SetRows(myTableRows)
 	fixStuckCursor(&m.myTable, len(myTableRows))
 
+	withSession := m.cfg.ReviewCommand != ""
 	reviewTableRows := make([]table.Row, len(m.reviewRows))
 	for i, r := range m.reviewRows {
 		reviewTableRows[i] = table.Row{
@@ -533,6 +587,9 @@ func (m *Model) refreshTableContent() {
 			r.Title,
 			r.Author,
 			r.Age,
+		}
+		if withSession {
+			reviewTableRows[i] = append(reviewTableRows[i], r.Session)
 		}
 	}
 	m.reviewTable.SetRows(reviewTableRows)
