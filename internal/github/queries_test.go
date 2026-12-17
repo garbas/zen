@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mgreau/zen/internal/config"
 )
 
 func TestWithTimeout_addsDeadlineWhenNone(t *testing.T) {
@@ -59,7 +61,7 @@ func TestGetReviewRequests_timeoutError(t *testing.T) {
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
 
-	_, err := GetReviewRequests(ctx, "", false)
+	_, err := GetReviewRequests(ctx, "", ReviewFilter{})
 	if err == nil {
 		t.Fatal("expected error from expired context")
 	}
@@ -168,11 +170,11 @@ func TestListOpenPRs_timeoutError(t *testing.T) {
 
 func TestBuildReviewRequestQueries(t *testing.T) {
 	tests := []struct {
-		name         string
-		repoFilter   string
-		ignoreDrafts bool
-		wantQ1       string
-		wantQ2       string
+		name       string
+		repoFilter string
+		filter     ReviewFilter
+		wantQ1     string
+		wantQ2     string
 	}{
 		{
 			name:   "no repo, drafts allowed",
@@ -180,27 +182,56 @@ func TestBuildReviewRequestQueries(t *testing.T) {
 			wantQ2: "is:pr is:open reviewed-by:@me review:required -author:@me",
 		},
 		{
-			name:         "no repo, drafts excluded",
-			ignoreDrafts: true,
-			wantQ1:       "is:pr is:open review-requested:@me draft:false",
-			wantQ2:       "is:pr is:open reviewed-by:@me review:required -author:@me draft:false",
+			name:   "no repo, drafts excluded",
+			filter: ReviewFilter{IgnoreDrafts: true},
+			wantQ1: "is:pr is:open review-requested:@me draft:false",
+			wantQ2: "is:pr is:open reviewed-by:@me review:required -author:@me draft:false",
 		},
 		{
-			name:         "repo + drafts excluded",
-			repoFilter:   "owner/repo",
-			ignoreDrafts: true,
-			wantQ1:       "is:pr is:open review-requested:@me repo:owner/repo draft:false",
-			wantQ2:       "is:pr is:open reviewed-by:@me review:required -author:@me repo:owner/repo draft:false",
+			name:       "repo + drafts excluded",
+			repoFilter: "owner/repo",
+			filter:     ReviewFilter{IgnoreDrafts: true},
+			wantQ1:     "is:pr is:open review-requested:@me repo:owner/repo draft:false",
+			wantQ2:     "is:pr is:open reviewed-by:@me review:required -author:@me repo:owner/repo draft:false",
+		},
+		{
+			name:       "only requests naming the user",
+			repoFilter: "owner/repo",
+			filter:     ReviewFilter{OnlyUserRequests: true},
+			wantQ1:     "is:pr is:open user-review-requested:@me repo:owner/repo",
+			wantQ2:     "is:pr is:open reviewed-by:@me review:required -author:@me repo:owner/repo",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotQ1, gotQ2 := buildReviewRequestQueries(tt.repoFilter, tt.ignoreDrafts)
+			gotQ1, gotQ2 := buildReviewRequestQueries(tt.repoFilter, tt.filter)
 			if gotQ1 != tt.wantQ1 {
 				t.Errorf("q1 = %q, want %q", gotQ1, tt.wantQ1)
 			}
 			if gotQ2 != tt.wantQ2 {
 				t.Errorf("q2 = %q, want %q", gotQ2, tt.wantQ2)
+			}
+		})
+	}
+}
+
+func TestReviewFilterFor(t *testing.T) {
+	off := false
+	on := true
+	tests := []struct {
+		name string
+		team *bool
+		want ReviewFilter
+	}{
+		{name: "unset keeps team requests", team: nil, want: ReviewFilter{IgnoreDrafts: true}},
+		{name: "true keeps team requests", team: &on, want: ReviewFilter{IgnoreDrafts: true}},
+		{name: "false keeps only requests naming the user", team: &off, want: ReviewFilter{IgnoreDrafts: true, OnlyUserRequests: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{TeamRequests: tt.team}
+			if got := ReviewFilterFor(cfg, true); got != tt.want {
+				t.Errorf("ReviewFilterFor = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
@@ -457,7 +488,7 @@ func TestGetReviewRequests_moreThanOnePageOfResults(t *testing.T) {
 	f := &fakeSearch{corpus: corpus("owner/mono", 1, 87)}
 	useFakeSearch(t, f)
 
-	got, err := GetReviewRequests(context.Background(), "owner/mono", false)
+	got, err := GetReviewRequests(context.Background(), "owner/mono", ReviewFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +551,7 @@ func reviewedNode(number int, head string, reviews ...map[string]any) searchNode
 func rereviewNumbers(t *testing.T, f *fakeSearch) string {
 	t.Helper()
 	useFakeSearch(t, f)
-	got, err := GetReviewRequests(context.Background(), "owner/mono", false)
+	got, err := GetReviewRequests(context.Background(), "owner/mono", ReviewFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +638,7 @@ func TestGetReviewRequests_explicitRequestSurvivesReviewAtHead(t *testing.T) {
 	}
 	useFakeSearch(t, f)
 
-	got, err := GetReviewRequests(context.Background(), "owner/mono", false)
+	got, err := GetReviewRequests(context.Background(), "owner/mono", ReviewFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,7 +650,7 @@ func TestGetReviewRequests_explicitRequestSurvivesReviewAtHead(t *testing.T) {
 func TestGetReviewRequests_sendsLoginToRereviewSearch(t *testing.T) {
 	f := &fakeSearch{}
 	useFakeSearch(t, f)
-	if _, err := GetReviewRequests(context.Background(), "owner/mono", false); err != nil {
+	if _, err := GetReviewRequests(context.Background(), "owner/mono", ReviewFilter{}); err != nil {
 		t.Fatal(err)
 	}
 	for i, q := range f.queries {
@@ -644,7 +675,7 @@ func TestGetReviewRequestsForRepos_looksUpLoginOnce(t *testing.T) {
 		}
 		return inner(ctx, args...)
 	}
-	if _, err := GetReviewRequestsForRepos(context.Background(), []string{"owner/a", "owner/b", "owner/c"}, false); err != nil {
+	if _, err := GetReviewRequestsForRepos(context.Background(), []string{"owner/a", "owner/b", "owner/c"}, ReviewFilter{}); err != nil {
 		t.Fatal(err)
 	}
 	if userCalls != 1 {
@@ -715,7 +746,7 @@ func TestGetReviewRequestsForRepos_configuredPRSurvivesUnconfiguredVolume(t *tes
 	f := &fakeSearch{corpus: all}
 	useFakeSearch(t, f)
 
-	got, err := GetReviewRequestsForRepos(context.Background(), []string{"owner/mono"}, false)
+	got, err := GetReviewRequestsForRepos(context.Background(), []string{"owner/mono"}, ReviewFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +766,7 @@ func TestGetReviewRequestsForRepos_queriesEveryRepo(t *testing.T) {
 	f := &fakeSearch{corpus: all}
 	useFakeSearch(t, f)
 
-	got, err := GetReviewRequestsForRepos(context.Background(), []string{"owner/mono", "owner/tools"}, false)
+	got, err := GetReviewRequestsForRepos(context.Background(), []string{"owner/mono", "owner/tools"}, ReviewFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -766,7 +797,7 @@ func TestGetReviewRequestsForRepos_partialFailureKeepsOtherRepos(t *testing.T) {
 		return good(ctx, args...)
 	}
 
-	got, err := GetReviewRequestsForRepos(context.Background(), []string{"owner/broken", "owner/mono"}, false)
+	got, err := GetReviewRequestsForRepos(context.Background(), []string{"owner/broken", "owner/mono"}, ReviewFilter{})
 	if err == nil {
 		t.Fatal("expected the failing repo to be reported")
 	}
@@ -782,7 +813,7 @@ func TestGetReviewRequestsForRepos_noRepos(t *testing.T) {
 	f := &fakeSearch{corpus: corpus("owner/mono", 1, 5)}
 	useFakeSearch(t, f)
 
-	got, err := GetReviewRequestsForRepos(context.Background(), nil, false)
+	got, err := GetReviewRequestsForRepos(context.Background(), nil, ReviewFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}

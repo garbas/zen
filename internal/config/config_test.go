@@ -755,3 +755,33 @@ func TestWorktreeLayoutForFallsBackToSibling(t *testing.T) {
 		}
 	}
 }
+
+func TestTeamRequests(t *testing.T) {
+	tests := []struct {
+		yaml string
+		want bool
+	}{
+		{yaml: "agent: claude\n", want: true},
+		{yaml: "team_requests: true\n", want: true},
+		{yaml: "team_requests: false\n", want: false},
+	}
+	for _, tt := range tests {
+		cfg, err := ParseStrict([]byte(tt.yaml))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.IncludeTeamRequests(); got != tt.want {
+			t.Errorf("%q: IncludeTeamRequests = %v, want %v", tt.yaml, got, tt.want)
+		}
+	}
+
+	unset, _ := Parse([]byte("agent: claude\n"))
+	explicit, _ := Parse([]byte("team_requests: true\n"))
+	if !unset.Equivalent(explicit) {
+		t.Error("team_requests: true is not Equivalent to leaving it unset")
+	}
+	off, _ := Parse([]byte("team_requests: false\n"))
+	if unset.Equivalent(off) {
+		t.Error("team_requests: false is Equivalent to leaving it unset")
+	}
+}

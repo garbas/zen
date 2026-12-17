@@ -160,7 +160,7 @@ func FetchReviewRequests(ctx context.Context, cfg *config.Config) ([]ReviewRow, 
 	for i, repo := range repos {
 		g.Go(func() error {
 			full := cfg.RepoFullName(repo)
-			reqs, err := github.GetReviewRequests(gctx, full, false)
+			reqs, err := github.GetReviewRequests(gctx, full, github.ReviewFilterFor(cfg, false))
 			if err != nil {
 				return fmt.Errorf("fetching review requests in %s: %w", repo, err)
 			}

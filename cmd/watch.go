@@ -466,7 +466,7 @@ func pollOnce(ctx context.Context, st *reconciler.PollMemory, queue workqueue.In
 	if len(repos) == 0 {
 		return
 	}
-	reviews, err := ghpkg.GetReviewRequestsForRepos(ctx, repos, cfg.IgnoreDrafts)
+	reviews, err := ghpkg.GetReviewRequestsForRepos(ctx, repos, ghpkg.ReviewFilterFor(cfg, cfg.IgnoreDrafts))
 	if err != nil {
 		fmt.Printf("[%s] Error fetching reviews: %v\n", time.Now().Format(time.RFC3339), err)
 		// A partial failure still carries the repos that answered; only a total

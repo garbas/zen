@@ -254,22 +254,37 @@ func appendUniqueReviewRequest(dst []ReviewRequest, seen map[string]bool, rr Rev
 	return append(dst, rr)
 }
 
+// ReviewFilter narrows the review-request searches. The zero value is
+// zen's default: drafts included, team requests included.
+type ReviewFilter struct {
+	// IgnoreDrafts drops draft PRs at the GitHub search layer.
+	IgnoreDrafts bool
+	// OnlyUserRequests drops PRs that request review only from a team the
+	// user belongs to, keeping those that name the user
+	// (user-review-requested:@me instead of review-requested:@me).
+	OnlyUserRequests bool
+}
+
 // buildReviewRequestQueries returns the two GitHub search query strings used
 // by GetReviewRequests: requested-reviews and re-review queries.
 //
 // The re-review query excludes the user's own PRs: replying to a review
 // thread on your own PR records a review by you, so without -author:@me
 // every PR of yours that is still awaiting approval would match.
-func buildReviewRequestQueries(repoFilter string, ignoreDrafts bool) (string, string) {
+func buildReviewRequestQueries(repoFilter string, filter ReviewFilter) (string, string) {
 	repoClause := ""
 	if repoFilter != "" {
 		repoClause = " repo:" + repoFilter
 	}
 	draftClause := ""
-	if ignoreDrafts {
+	if filter.IgnoreDrafts {
 		draftClause = " draft:false"
 	}
-	q1 := fmt.Sprintf("is:pr is:open review-requested:@me%s%s", repoClause, draftClause)
+	requested := "review-requested:@me"
+	if filter.OnlyUserRequests {
+		requested = "user-review-requested:@me"
+	}
+	q1 := fmt.Sprintf("is:pr is:open %s%s%s", requested, repoClause, draftClause)
 	q2 := fmt.Sprintf("is:pr is:open reviewed-by:@me review:required -author:@me%s%s", repoClause, draftClause)
 	return q1, q2
 }
@@ -475,12 +490,12 @@ func searchAll[T any](ctx context.Context, gqlQuery, q, what string, vars ...str
 // real review (see isRealReview). A PR the user reviewed at its current head
 // is not waiting on them, so it is left out unless they are explicitly
 // requested again.
-// Uses GraphQL via `gh api graphql`. When ignoreDrafts
-// is true, draft PRs are filtered out at the GitHub search layer. An empty
+// Uses GraphQL via `gh api graphql`. filter can drop drafts and team-only
+// requests at the GitHub search layer (see ReviewFilter). An empty
 // repoFilter searches every repository the user can see, which is only safe
 // for callers that show what they get; the daemon uses
 // GetReviewRequestsForRepos instead.
-func GetReviewRequests(ctx context.Context, repoFilter string, ignoreDrafts bool) ([]ReviewRequest, error) {
+func GetReviewRequests(ctx context.Context, repoFilter string, filter ReviewFilter) ([]ReviewRequest, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 
@@ -488,16 +503,16 @@ func GetReviewRequests(ctx context.Context, repoFilter string, ignoreDrafts bool
 	if err != nil {
 		return nil, err
 	}
-	return getReviewRequests(ctx, login, repoFilter, ignoreDrafts)
+	return getReviewRequests(ctx, login, repoFilter, filter)
 }
 
 // getReviewRequests is GetReviewRequests for a known login, so
 // GetReviewRequestsForRepos looks the user up once rather than per repository.
-func getReviewRequests(ctx context.Context, login, repoFilter string, ignoreDrafts bool) ([]ReviewRequest, error) {
+func getReviewRequests(ctx context.Context, login, repoFilter string, filter ReviewFilter) ([]ReviewRequest, error) {
 	if login == "" {
 		return nil, errors.New("fetching current user: gh returned an empty login")
 	}
-	q1, q2 := buildReviewRequestQueries(repoFilter, ignoreDrafts)
+	q1, q2 := buildReviewRequestQueries(repoFilter, filter)
 	requested, err := searchReviewRequests(ctx, reviewRequestSearch, q1)
 	if err != nil {
 		return nil, err
@@ -524,7 +539,7 @@ func getReviewRequests(ctx context.Context, login, repoFilter string, ignoreDraf
 //
 // A repository that fails is reported but does not hide the others: the
 // returned slice holds every repository that answered, alongside the error.
-func GetReviewRequestsForRepos(ctx context.Context, repoFullNames []string, ignoreDrafts bool) ([]ReviewRequest, error) {
+func GetReviewRequestsForRepos(ctx context.Context, repoFullNames []string, filter ReviewFilter) ([]ReviewRequest, error) {
 	seen := make(map[string]bool)
 	var all []ReviewRequest
 	var errs []error
@@ -540,7 +555,7 @@ func GetReviewRequestsForRepos(ctx context.Context, repoFullNames []string, igno
 			}
 		}
 		rctx, cancel := withTimeout(ctx)
-		reqs, err := getReviewRequests(rctx, login, full, ignoreDrafts)
+		reqs, err := getReviewRequests(rctx, login, full, filter)
 		cancel()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", full, err))

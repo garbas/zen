@@ -11,3 +11,10 @@ func RepoFullName(cfg *config.Config, short string) string {
 func RepoShortName(cfg *config.Config, full string) string {
 	return cfg.RepoShortName(full)
 }
+
+// ReviewFilterFor is the review-request filter cfg asks for, with drafts
+// dropped when ignoreDrafts is true (callers pass a flag override or
+// cfg.IgnoreDrafts).
+func ReviewFilterFor(cfg *config.Config, ignoreDrafts bool) ReviewFilter {
+	return ReviewFilter{IgnoreDrafts: ignoreDrafts, OnlyUserRequests: !cfg.IncludeTeamRequests()}
+}

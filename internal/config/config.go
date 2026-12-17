@@ -33,6 +33,10 @@ type Config struct {
 	Terminal     string                `yaml:"terminal"`     // "iterm", "ghostty", "kitty", "macos", or "agent-deck"
 	BranchPrefix string                `yaml:"branch_prefix"`
 	IgnoreDrafts bool                  `yaml:"ignore_drafts"`
+	// TeamRequests lists PRs that request review from a team the user is
+	// on, as well as those that name the user. Unset means true; false
+	// keeps only PRs that request the user by name.
+	TeamRequests *bool `yaml:"team_requests"`
 	// KeepSessionsOnDelete keeps agent session history when `zen work delete`
 	// removes a worktree.
 	KeepSessionsOnDelete bool        `yaml:"keep_sessions_on_delete"`
@@ -394,6 +398,8 @@ func (c *Config) effective() Config {
 	if len(e.Authors) == 0 {
 		e.Authors = nil
 	}
+	team := c.IncludeTeamRequests()
+	e.TeamRequests = &team
 	if len(e.ReviewChoices) == 0 {
 		e.ReviewChoices = nil
 	}
@@ -509,6 +515,13 @@ func (c *Config) WorktreeLayoutFor(short string) string {
 		return c.WorktreeLayout
 	}
 	return LayoutSibling
+}
+
+// IncludeTeamRequests reports whether review-request searches include PRs
+// that request review only from one of the user's teams (team_requests,
+// default true).
+func (c *Config) IncludeTeamRequests() bool {
+	return c.TeamRequests == nil || *c.TeamRequests
 }
 
 // GetTerminal returns the configured terminal type.

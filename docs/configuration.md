@@ -50,6 +50,14 @@ branch_prefix: mgreau
 # reconcile time covers the race where a PR is queued while ready then drafted.
 ignore_drafts: true
 
+# Count PRs that request review from one of your GitHub teams as review
+# requests. Defaults to true. Set to false to keep only PRs that request
+# you by name (GitHub's user-review-requested:@me): teams with many members
+# otherwise fill `zen inbox`, the board and the daemon with PRs someone else
+# on the team will pick up. Re-reviews of PRs you already reviewed are kept
+# either way.
+team_requests: false
+
 # Keep agent session history when `zen work delete` removes a worktree, so a
 # finished conversation can still be read or resumed elsewhere. Defaults to
 # false (session files are deleted with the worktree). Override on a single
