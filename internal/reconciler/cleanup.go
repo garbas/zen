@@ -28,6 +28,8 @@ type prMergeInfoFunc func(ctx context.Context, fullRepo string, prNumber int) (*
 type CleanupReconciler struct {
 	cfg         *config.Config
 	prMergeInfo prMergeInfoFunc
+	// runCommand runs an expanded cleanup_command; tests replace it.
+	runCommand func(ctx context.Context, cmdline string) ([]byte, error)
 }
 
 // NewCleanupReconciler creates a new CleanupReconciler.
@@ -55,6 +57,10 @@ func (r *CleanupReconciler) Reconcile(ctx context.Context, key string, _ workque
 			fmt.Errorf("unknown repo %q", repo),
 			"repo not configured",
 		)
+	}
+
+	if err := r.cleanupReviewSession(ctx, repo, prNumber, label); err != nil {
+		return err
 	}
 
 	worktreePath := wt.Resolve(r.cfg, repo, wt.PRName(repo, prNumber))

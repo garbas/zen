@@ -163,3 +163,13 @@ func mustMarshal(t *testing.T, cfg *Config) string {
 	}
 	return string(data)
 }
+
+func TestParse_cleanupCommandPlaceholders(t *testing.T) {
+	ok := "cleanup_command: cleanup {full_name} {number} {session_id} {kind}\nreview_choices:\n  kind: { values: [code] }\n"
+	if _, err := Parse([]byte(ok)); err != nil {
+		t.Errorf("cleanup_command with built-in and choice placeholders: %v", err)
+	}
+	if _, err := Parse([]byte("cleanup_command: cleanup {sesion_id}\n")); err == nil || !strings.Contains(err.Error(), "cleanup_command") {
+		t.Errorf("typo in cleanup_command: err = %v, want a cleanup_command error", err)
+	}
+}
