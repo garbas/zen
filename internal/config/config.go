@@ -55,6 +55,8 @@ type Config struct {
 	// ReviewChoices are the options offered for review_command, in order.
 	// Each one is also a {name} placeholder in the template.
 	ReviewChoices ReviewChoices `yaml:"review_choices"`
+	// ReviewExclude lists choice combinations review_command never gets.
+	ReviewExclude ReviewExclude `yaml:"review_exclude"`
 	// CleanupCommand, when set, runs once a PR that review_command started
 	// a session for is merged or closed. Same placeholders as
 	// review_command; choices are the ones that review used.
@@ -356,6 +358,9 @@ func finish(cfg *Config) (*Config, error) {
 	if err := cfg.ReviewChoices.validate(); err != nil {
 		return nil, err
 	}
+	if err := cfg.ReviewExclude.validate(cfg.ReviewChoices); err != nil {
+		return nil, err
+	}
 	if err := ValidateCommandTemplate("review_command", cfg.ReviewCommand, cfg.ReviewChoices.Names()); err != nil {
 		return nil, err
 	}
@@ -402,6 +407,9 @@ func (c *Config) effective() Config {
 	e.TeamRequests = &team
 	if len(e.ReviewChoices) == 0 {
 		e.ReviewChoices = nil
+	}
+	if len(e.ReviewExclude) == 0 {
+		e.ReviewExclude = nil
 	}
 
 	w := c.Watch

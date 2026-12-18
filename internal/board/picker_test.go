@@ -46,7 +46,7 @@ func key(s string) tea.KeyMsg {
 
 func TestReviewPicker_enterKeepsDefaults(t *testing.T) {
 	cfg := pickerConfig(t)
-	p := newReviewPicker("zen", 7, cfg.ReviewChoices)
+	p := newReviewPicker("zen", 7, cfg.ReviewChoices, cfg.ReviewExclude)
 	if got := p.update(key("enter")); got != pickerOpen {
 		t.Fatalf("after first enter = %v, want still open", got)
 	}
@@ -60,7 +60,7 @@ func TestReviewPicker_enterKeepsDefaults(t *testing.T) {
 
 func TestReviewPicker_moveAndWrap(t *testing.T) {
 	cfg := pickerConfig(t)
-	p := newReviewPicker("zen", 7, cfg.ReviewChoices)
+	p := newReviewPicker("zen", 7, cfg.ReviewChoices, cfg.ReviewExclude)
 	p.update(key("left")) // code -> wraps to security
 	p.update(key("enter"))
 	p.update(key("right")) // standard -> deep
@@ -74,7 +74,7 @@ func TestReviewPicker_moveAndWrap(t *testing.T) {
 
 func TestReviewPicker_escCancels(t *testing.T) {
 	cfg := pickerConfig(t)
-	p := newReviewPicker("zen", 7, cfg.ReviewChoices)
+	p := newReviewPicker("zen", 7, cfg.ReviewChoices, cfg.ReviewExclude)
 	p.update(key("enter"))
 	if got := p.update(key("esc")); got != pickerCanceled {
 		t.Errorf("esc = %v, want canceled", got)
@@ -163,5 +163,52 @@ func TestAttachSessionStatus(t *testing.T) {
 	got := []string{rows[0].Session, rows[1].Session, rows[2].Session, rows[3].Session}
 	if want := []string{"running", sessionGone, sessionUnknown, ""}; !reflect.DeepEqual(got, want) {
 		t.Errorf("sessions = %q, want %q", got, want)
+	}
+}
+
+func excludeConfig(t *testing.T) *config.Config {
+	t.Helper()
+	cfg, err := config.Parse([]byte(`
+review_command: launch {full_name} {number} {level} {output}
+review_choices:
+  level:  { values: [quick, standard, deep], default: standard }
+  output: { values: [report, comment-pending, comment-auto], default: report }
+review_exclude:
+  - { level: quick, output: comment-auto }
+repos:
+  zen: { full_name: o/zen, base_path: /tmp }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestReviewPicker_hidesExcludedValues(t *testing.T) {
+	cfg := excludeConfig(t)
+	p := newReviewPicker("zen", 7, cfg.ReviewChoices, cfg.ReviewExclude)
+	p.update(key("left")) // standard -> quick
+	p.update(key("enter"))
+	if want := []string{"report", "comment-pending"}; !reflect.DeepEqual(p.values, want) {
+		t.Fatalf("output values after level=quick = %v, want %v", p.values, want)
+	}
+	if strings.Contains(p.view(), "comment-auto") {
+		t.Errorf("view offers comment-auto after level=quick: %q", p.view())
+	}
+	p.update(key("left")) // wraps to comment-pending, never comment-auto
+	if got := p.update(key("enter")); got != pickerDone {
+		t.Fatalf("picker not done: %v", got)
+	}
+	if want := map[string]string{"level": "quick", "output": "comment-pending"}; !reflect.DeepEqual(p.picked, want) {
+		t.Errorf("picked = %v, want %v", p.picked, want)
+	}
+}
+
+func TestReviewPicker_keepsAllValuesWhenAllowed(t *testing.T) {
+	cfg := excludeConfig(t)
+	p := newReviewPicker("zen", 7, cfg.ReviewChoices, cfg.ReviewExclude)
+	p.update(key("enter")) // level=standard
+	if want := []string{"report", "comment-pending", "comment-auto"}; !reflect.DeepEqual(p.values, want) {
+		t.Errorf("output values after level=standard = %v, want %v", p.values, want)
 	}
 }

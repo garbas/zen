@@ -227,6 +227,9 @@ func RunReviewCommand(ctx context.Context, cfg *config.Config, fullRepo string, 
 	if err != nil {
 		return Session{}, "", err
 	}
+	if err := cfg.ReviewExclude.Check(cfg.ReviewChoices, choices); err != nil {
+		return Session{}, "", err
+	}
 	prev, _, err := LookupSession(fullRepo, number)
 	if err != nil {
 		return Session{}, "", err

@@ -9,32 +9,37 @@ import (
 )
 
 // reviewPicker is the board's `V` flow: one step per review_choices entry,
-// in config order. Each step starts on the choice's default, so Enter keeps
-// it; Esc cancels the whole review.
+// in config order. Each step offers only the values review_exclude still
+// allows after the earlier picks, and starts on the choice's default when
+// it is offered, so Enter keeps it; Esc cancels the whole review.
 type reviewPicker struct {
 	repo    string
 	number  int
 	choices config.ReviewChoices
+	exclude config.ReviewExclude
 	step    int
+	values  []string // the current step's allowed values
 	cursor  int
 	picked  map[string]string
 }
 
-func newReviewPicker(repo string, number int, choices config.ReviewChoices) *reviewPicker {
-	p := &reviewPicker{repo: repo, number: number, choices: choices, picked: map[string]string{}}
-	p.cursor = p.defaultIndex()
+func newReviewPicker(repo string, number int, choices config.ReviewChoices, exclude config.ReviewExclude) *reviewPicker {
+	p := &reviewPicker{repo: repo, number: number, choices: choices, exclude: exclude, picked: map[string]string{}}
+	p.enterStep()
 	return p
 }
 
-// defaultIndex is the position of the current step's default value.
-func (p *reviewPicker) defaultIndex() int {
+// enterStep loads the current step's allowed values and puts the cursor on
+// the default, or on the first value when the default is not allowed.
+func (p *reviewPicker) enterStep() {
 	choice := p.choices[p.step]
-	for i, v := range choice.Values {
+	p.values = p.choices.Allowed(p.exclude, p.picked, choice.Name)
+	p.cursor = 0
+	for i, v := range p.values {
 		if v == choice.Default {
-			return i
+			p.cursor = i
 		}
 	}
-	return 0
 }
 
 // pickerResult is what a key press did to the picker.
@@ -48,7 +53,7 @@ const (
 
 // update applies one key press.
 func (p *reviewPicker) update(msg tea.KeyMsg) pickerResult {
-	values := p.choices[p.step].Values
+	values := p.values
 	switch msg.String() {
 	case "esc", "q":
 		return pickerCanceled
@@ -62,7 +67,7 @@ func (p *reviewPicker) update(msg tea.KeyMsg) pickerResult {
 		if p.step == len(p.choices) {
 			return pickerDone
 		}
-		p.cursor = p.defaultIndex()
+		p.enterStep()
 	}
 	return pickerOpen
 }
@@ -73,7 +78,7 @@ func (p *reviewPicker) view() string {
 	choice := p.choices[p.step]
 	var b strings.Builder
 	fmt.Fprintf(&b, "Review #%d (%d/%d) %s: ", p.number, p.step+1, len(p.choices), choice.Name)
-	for i, v := range choice.Values {
+	for i, v := range p.values {
 		if i > 0 {
 			b.WriteString(" ")
 		}

@@ -288,6 +288,15 @@ Zen shell-quotes every value it substitutes, so write placeholders bare, not ins
 
 Each `review_choices` entry needs `values`; `default` falls back to the first value. `zen review` uses the defaults; pick others with `--choice name=value` (repeatable). On the board, `v` runs the command with every default and `V` opens a picker: one step per choice, arrow keys (or `h`/`l`, `tab`) move, Enter keeps the highlighted value (the default when you arrive) and moves on, Esc cancels.
 
+`review_exclude` lists combinations the launcher must never get, for example auto-posting findings that a quick review did not verify:
+
+```yaml
+review_exclude:
+  - { level: quick, output: comment-auto }
+```
+
+Each entry maps choice names to values, and a review whose choices match every pair of an entry is excluded. The picker hides a value when every combination it leads to is excluded, so after `level=quick` it offers no `comment-auto`; when the default is hidden, the cursor starts on the first value offered. `zen review --choice` refuses an excluded combination. Entries must name known choices and values, and the defaults (what `v` runs) must not be excluded.
+
 The command must print, as the last line of its stdout, a JSON object naming the session it started or reused:
 
 ```json
