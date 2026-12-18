@@ -173,3 +173,69 @@ func TestParse_cleanupCommandPlaceholders(t *testing.T) {
 		t.Errorf("typo in cleanup_command: err = %v, want a cleanup_command error", err)
 	}
 }
+
+const excludeYAML = `
+review_command: launch {level} {output}
+review_choices:
+  level:  { values: [quick, standard], default: standard }
+  output: { values: [report, comment-auto], default: report }
+repos:
+  zen: { full_name: o/zen, base_path: /tmp }
+`
+
+func TestReviewExclude_validate(t *testing.T) {
+	for name, tc := range map[string]struct {
+		exclude string
+		wantErr string
+	}{
+		"ok":               {exclude: "[{level: quick, output: comment-auto}]"},
+		"unknown choice":   {exclude: "[{lvl: quick}]", wantErr: `unknown review choice "lvl"`},
+		"unknown value":    {exclude: "[{level: fast}]", wantErr: `level="fast" must be one of`},
+		"empty entry":      {exclude: "[{}]", wantErr: "must map at least one choice"},
+		"defaults blocked": {exclude: "[{level: standard, output: report}]", wantErr: "review_choices defaults"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse([]byte(excludeYAML + "review_exclude: " + tc.exclude + "\n"))
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Parse: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Parse error = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestReviewExclude_checkAndAllowed(t *testing.T) {
+	cfg, err := Parse([]byte(excludeYAML + "review_exclude: [{level: quick, output: comment-auto}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := map[string]string{"level": "quick", "output": "comment-auto"}
+	err = cfg.ReviewExclude.Check(cfg.ReviewChoices, bad)
+	if err == nil || !strings.Contains(err.Error(), "level=quick output=comment-auto") {
+		t.Errorf("Check(%v) = %v, want excluded error", bad, err)
+	}
+	if err := cfg.ReviewExclude.Check(cfg.ReviewChoices, cfg.ReviewChoices.Defaults()); err != nil {
+		t.Errorf("Check(defaults) = %v", err)
+	}
+	got := cfg.ReviewChoices.Allowed(cfg.ReviewExclude, map[string]string{"level": "quick"}, "output")
+	if want := []string{"report"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Allowed(output | level=quick) = %v, want %v", got, want)
+	}
+}
+
+func TestReviewChoices_allowedAvoidsDeadEnds(t *testing.T) {
+	// Every output is excluded with quick, so quick is never offered.
+	cfg, err := Parse([]byte(excludeYAML + "review_exclude: [{level: quick, output: report}, {level: quick, output: comment-auto}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.ReviewChoices.Allowed(cfg.ReviewExclude, map[string]string{}, "level")
+	if want := []string{"standard"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Allowed(level) = %v, want %v", got, want)
+	}
+}

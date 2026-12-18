@@ -301,7 +301,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, launchReviewCmd(m.cfg, row.Repo, row.Number, nil)
 			}
 			m.statusMsg = ""
-			m.picker = newReviewPicker(row.Repo, row.Number, m.cfg.ReviewChoices)
+			m.picker = newReviewPicker(row.Repo, row.Number, m.cfg.ReviewChoices, m.cfg.ReviewExclude)
 			return m, nil
 		case "s":
 			if m.summaryOpen {
