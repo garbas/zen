@@ -15,9 +15,6 @@ import (
 	"github.com/mgreau/zen/internal/github"
 )
 
-// refreshInterval is how often the board refetches data on its own.
-const refreshInterval = 30 * time.Second
-
 // Focus identifies which of the two tables has keyboard focus.
 type Focus int
 
@@ -177,8 +174,9 @@ func newDataMsg(myRows []MyPRRow, myErr error, reviewRows []ReviewRow, reviewErr
 	return dataMsg{myRows: myRows, reviewRows: reviewRows, err: err, warning: warning}
 }
 
-func tickCmd() tea.Cmd {
-	return tea.Tick(refreshInterval, func(t time.Time) tea.Msg {
+// tickCmd schedules the next auto-refresh after board_refresh_interval.
+func tickCmd(cfg *config.Config) tea.Cmd {
+	return tea.Tick(cfg.BoardRefreshIntervalDuration(), func(t time.Time) tea.Msg {
 		return tickMsg(t)
 	})
 }
@@ -206,7 +204,7 @@ func launchReviewCmd(cfg *config.Config, repo string, number int, choices map[st
 
 // Init starts the first fetch and the auto-refresh ticker.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(fetchCmd(m.cfg), tickCmd())
+	return tea.Batch(fetchCmd(m.cfg), tickCmd(m.cfg))
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -235,7 +233,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tickMsg:
 		m.loading = true
-		return m, tea.Batch(fetchCmd(m.cfg), tickCmd())
+		return m, tea.Batch(fetchCmd(m.cfg), tickCmd(m.cfg))
 
 	case actionResultMsg:
 		if msg.err != nil {
