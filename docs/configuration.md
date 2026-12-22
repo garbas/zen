@@ -31,6 +31,11 @@ authors:
 
 poll_interval: "5m"
 
+# How often `zen board` refetches on its own (default 30s, minimum 10s).
+# Each refresh runs two GitHub searches per repo; with many repos, raise it
+# to stay under the GraphQL rate limit. `r` still refreshes at once.
+board_refresh_interval: "30s"
+
 # Which coding agent zen launches in worktrees: "claude" (default) or "codex".
 agent: claude
 claude_bin: claude   # executable used when agent: claude

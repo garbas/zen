@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -783,5 +784,39 @@ func TestTeamRequests(t *testing.T) {
 	off, _ := Parse([]byte("team_requests: false\n"))
 	if unset.Equivalent(off) {
 		t.Error("team_requests: false is Equivalent to leaving it unset")
+	}
+}
+
+func TestBoardRefreshInterval(t *testing.T) {
+	base := "repos:\n  zen: { full_name: o/zen, base_path: /tmp }\n"
+	for name, tc := range map[string]struct {
+		value   string
+		want    time.Duration
+		wantErr bool
+	}{
+		"unset":     {want: 30 * time.Second},
+		"5m":        {value: "5m", want: 5 * time.Minute},
+		"too short": {value: "5s", wantErr: true},
+		"invalid":   {value: "often", wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			yml := base
+			if tc.value != "" {
+				yml += "board_refresh_interval: " + tc.value + "\n"
+			}
+			cfg, err := Parse([]byte(yml))
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "board_refresh_interval") {
+					t.Fatalf("Parse error = %v, want board_refresh_interval error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := cfg.BoardRefreshIntervalDuration(); got != tc.want {
+				t.Errorf("BoardRefreshIntervalDuration() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

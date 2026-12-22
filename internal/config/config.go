@@ -33,6 +33,10 @@ type Config struct {
 	Terminal     string                `yaml:"terminal"`     // "iterm", "ghostty", "kitty", "macos", or "agent-deck"
 	BranchPrefix string                `yaml:"branch_prefix"`
 	IgnoreDrafts bool                  `yaml:"ignore_drafts"`
+	// BoardRefreshInterval is how often `zen board` refetches on its own
+	// (default 30s). Each refresh runs two GitHub searches per repo, so a
+	// long repo list can use up the GraphQL rate limit at the default.
+	BoardRefreshInterval string `yaml:"board_refresh_interval"`
 	// TeamRequests lists PRs that request review from a team the user is
 	// on, as well as those that name the user. Unset means true; false
 	// keeps only PRs that request the user by name.
@@ -317,6 +321,12 @@ func finish(cfg *Config) (*Config, error) {
 	if cfg.PollInterval == "" {
 		cfg.PollInterval = "5m"
 	}
+	if cfg.BoardRefreshInterval != "" {
+		d, err := time.ParseDuration(cfg.BoardRefreshInterval)
+		if err != nil || d < MinBoardRefreshInterval {
+			return nil, fmt.Errorf("invalid board_refresh_interval %q: must be a duration of at least %s, such as \"5m\"", cfg.BoardRefreshInterval, MinBoardRefreshInterval)
+		}
+	}
 	if cfg.ClaudeBin == "" {
 		cfg.ClaudeBin = "claude"
 	}
@@ -387,6 +397,7 @@ func (c *Config) Equivalent(o *Config) bool {
 func (c *Config) effective() Config {
 	e := *c
 	e.PollInterval = normalizeDuration(e.PollInterval)
+	e.BoardRefreshInterval = c.BoardRefreshIntervalDuration().String()
 	if e.WorktreeLayout == "" {
 		e.WorktreeLayout = LayoutSibling
 	}
@@ -442,6 +453,24 @@ func (c *Config) effective() Config {
 
 // normalizeDuration rewrites a parsable duration in canonical form ("60m" and
 // "1h" both become "1h0m0s") and leaves anything else as it is.
+// DefaultBoardRefreshInterval and MinBoardRefreshInterval bound
+// board_refresh_interval.
+const (
+	DefaultBoardRefreshInterval = 30 * time.Second
+	MinBoardRefreshInterval     = 10 * time.Second
+)
+
+// BoardRefreshIntervalDuration returns how often the board refetches on its
+// own: board_refresh_interval, or 30s when unset.
+func (c *Config) BoardRefreshIntervalDuration() time.Duration {
+	if c.BoardRefreshInterval != "" {
+		if d, err := time.ParseDuration(c.BoardRefreshInterval); err == nil && d >= MinBoardRefreshInterval {
+			return d
+		}
+	}
+	return DefaultBoardRefreshInterval
+}
+
 func normalizeDuration(s string) string {
 	if d, err := time.ParseDuration(s); err == nil {
 		return d.String()
